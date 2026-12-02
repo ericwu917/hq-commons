@@ -16,6 +16,8 @@ import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.easymock.EasyMock.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -1265,9 +1267,14 @@ class PooledStatementTest {
         expect(mockPool.getSqlMasker()).andReturn(null).anyTimes();
         expect(mockConfig.isMaskSql()).andReturn(false).anyTimes();
 
-        // 模拟一个长时间运行的executeQuery
+        // 模拟一个长时间运行的executeQuery：进入后通知主线程，等主线程查完 isBusying 再返回。
+        // 用 latch 而不是 sleep 定先后：CI 负载高时执行线程可能晚于主线程的 sleep 才进入 invoke，
+        // 且 entered 的 countDown/await 给 busying 字段的跨线程读提供 happens-before
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         expect(mockRealStatement.executeQuery("SELECT SLEEP(1)")).andAnswer(() -> {
-            Thread.sleep(10); // 模拟长时间执行
+            entered.countDown();
+            release.await(5, TimeUnit.SECONDS);
             return null;
         }).once();
 
@@ -1286,17 +1293,22 @@ class PooledStatementTest {
         });
         executionThread.start();
 
-        // 等待一小段时间确保SQL开始执行
-        Thread.sleep(5);
+        // 等到SQL确实已在执行中
+        assertTrue(entered.await(5, TimeUnit.SECONDS), "SQL应已开始执行");
 
         // 在SQL执行过程中调用isBusying
         // 由于busying > 0，且usedNS/1000000必然 > -1 (warnThresholdMillis)
         // 且logger.isWarnEnabled()为true，所以LogUtil.isEnabled返回true
         // 触发line 446-448的日志
-        boolean busying = pooledStatement.isBusying();
+        boolean busying;
+        try {
+            busying = pooledStatement.isBusying();
+        } finally {
+            release.countDown();
+        }
         assertTrue(busying, "Statement应该正在执行中");
 
-        executionThread.join(1000);
+        executionThread.join(5000);
 
         verify(mockPooledConnection, mockRealStatement, mockPool, mockConfig);
     }
