@@ -776,6 +776,10 @@ public class PooledConnection implements PooledConnectionMBean {
         return connectionPool.getConfig().isPrintSql();
     }
 
+    public int getMaxResultRows() {
+        return connectionPool.getConfig().getMaxResultRows();
+    }
+
     /**
      * the dirty to set
      */

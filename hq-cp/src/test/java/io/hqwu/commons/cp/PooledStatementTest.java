@@ -1418,4 +1418,116 @@ class PooledStatementTest {
         assertEquals(1, messages.size(), messages.toString());
         return messages.get(0);
     }
+
+    // ---------------- 结果集行数上限 ----------------
+
+    /**
+     * 日志全关（verbose=false、printSql=false），只设行数上限
+     */
+    private void expectRowLimitConnection(int maxResultRows) throws SQLException {
+        expect(mockPooledConnection.getConnectionName()).andReturn("conn-1").anyTimes();
+        expect(mockPooledConnection.isVerbose()).andReturn(false).anyTimes();
+        expect(mockPooledConnection.isPrintSQL()).andReturn(false).anyTimes();
+        expect(mockPooledConnection.getMaxResultRows()).andReturn(maxResultRows).anyTimes();
+        expect(mockRealStatement.getResultSetType()).andReturn(ResultSet.TYPE_FORWARD_ONLY).anyTimes();
+        expect(mockRealStatement.getResultSetConcurrency()).andReturn(ResultSet.CONCUR_READ_ONLY).anyTimes();
+    }
+
+    /**
+     * 先返回 trueRows 次 true、之后返回 false 的原始结果集
+     */
+    private static ResultSet rowsResultSet(int trueRows) throws SQLException {
+        ResultSet rs = createMock(ResultSet.class);
+        expect(rs.next()).andReturn(true).times(trueRows);
+        expect(rs.next()).andReturn(false).anyTimes();
+        replay(rs);
+        return rs;
+    }
+
+    private static ResultRowLimitExceededException readUntilLimit(ResultSet rs, int maxResultRows) throws SQLException {
+        for (int i = 0; i < maxResultRows; i++) {
+            assertTrue(rs.next(), "第 " + (i + 1) + " 行在上限内应正常返回");
+        }
+        return assertThrows(ResultRowLimitExceededException.class, rs::next);
+    }
+
+    @Test
+    void testRowLimitWrapsExecuteQueryWithLoggingOff() throws SQLException {
+        String sql = "SELECT * FROM t WHERE name = 'LITERAL-IN-PLAIN-SQL'";
+        expectRowLimitConnection(2);
+        ResultSet raw = rowsResultSet(3);
+        expect(mockRealStatement.executeQuery(sql)).andReturn(raw);
+        replay(mockPooledConnection, mockRealStatement);
+
+        PooledStatement pooledStatement = new PooledStatement(mockPooledConnection, mockRealStatement, 1);
+        Statement proxy = pooledStatement.checkOut();
+        ResultSet rs = proxy.executeQuery(sql);
+        assertNotSame(raw, rs, "上限开启时应返回包装后的结果集");
+
+        ResultRowLimitExceededException e = readUntilLimit(rs, 2);
+        assertInstanceOf(java.sql.SQLNonTransientException.class, e);
+        assertEquals("HY000", e.getSQLState());
+        assertEquals("Result set row limit exceeded: more than 2 rows returned by conn-1.STMT#1.rs#0", e.getMessage());
+        // 普通 Statement 的 SQL 原文带字面值，不放进消息
+        assertFalse(e.getMessage().contains("LITERAL-IN-PLAIN-SQL"), e.getMessage());
+        assertFalse(e.getMessage().contains("sql:"), e.getMessage());
+        // 超限异常不在语句层被当作致命异常，语句不应被真关闭
+        assertFalse(pooledStatement.isClosed());
+    }
+
+    @Test
+    void testRowLimitWrapsExecuteThenGetResultSet() throws SQLException {
+        String sql = "SELECT * FROM t";
+        expectRowLimitConnection(2);
+        ResultSet raw = rowsResultSet(3);
+        expect(mockRealStatement.execute(sql)).andReturn(true);
+        expect(mockRealStatement.getResultSet()).andReturn(raw);
+        replay(mockPooledConnection, mockRealStatement);
+
+        Statement proxy = new PooledStatement(mockPooledConnection, mockRealStatement, 1).checkOut();
+        assertTrue(proxy.execute(sql));
+        ResultSet rs = proxy.getResultSet();
+        assertNotSame(raw, rs, "上限开启时 execute()+getResultSet() 应返回包装后的结果集");
+
+        ResultRowLimitExceededException e = readUntilLimit(rs, 2);
+        assertTrue(e.getMessage().contains("more than 2 rows"), e.getMessage());
+        assertTrue(e.getMessage().contains("conn-1.STMT#1"), e.getMessage());
+    }
+
+    @Test
+    void testRowLimitWrapsGetMoreResultsThenGetResultSet() throws SQLException {
+        String sql = "UPDATE t SET a = 1; SELECT * FROM t";
+        expectRowLimitConnection(1);
+        ResultSet raw = rowsResultSet(2);
+        expect(mockRealStatement.execute(sql)).andReturn(false);
+        expect(mockRealStatement.getUpdateCount()).andReturn(3);
+        expect(mockRealStatement.getMoreResults()).andReturn(true);
+        expect(mockRealStatement.getResultSet()).andReturn(raw);
+        replay(mockPooledConnection, mockRealStatement);
+
+        Statement proxy = new PooledStatement(mockPooledConnection, mockRealStatement, 1).checkOut();
+        assertFalse(proxy.execute(sql));
+        assertTrue(proxy.getMoreResults());
+        ResultSet rs = proxy.getResultSet();
+        assertNotSame(raw, rs, "上限开启时 getMoreResults()+getResultSet() 应返回包装后的结果集");
+
+        readUntilLimit(rs, 1);
+    }
+
+    @Test
+    void testNoRowLimitAndLoggingOffKeepsRawResultSet() throws SQLException {
+        String sql = "SELECT * FROM t";
+        expectRowLimitConnection(0);
+        ResultSet raw1 = rowsResultSet(5);
+        ResultSet raw2 = rowsResultSet(5);
+        expect(mockRealStatement.executeQuery(sql)).andReturn(raw1);
+        expect(mockRealStatement.execute(sql)).andReturn(true);
+        expect(mockRealStatement.getResultSet()).andReturn(raw2);
+        replay(mockPooledConnection, mockRealStatement);
+
+        Statement proxy = new PooledStatement(mockPooledConnection, mockRealStatement, 1).checkOut();
+        assertSame(raw1, proxy.executeQuery(sql), "上限 0 且日志全关时 executeQuery 应返回原始结果集");
+        assertTrue(proxy.execute(sql));
+        assertSame(raw2, proxy.getResultSet(), "上限 0 且日志全关时 execute()+getResultSet() 应返回原始结果集");
+    }
 }

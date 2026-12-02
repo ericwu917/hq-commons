@@ -159,6 +159,12 @@ class DB2PooledConnectionTest {
     }
 
     @Test
+    @DisplayName("测试结果集行数超限异常不被识别为致命异常")
+    void testFetalException_ResultRowLimitExceeded() {
+        assertFalse(connection.isFatalException(new ResultRowLimitExceededException("x")), "行数超限不应关物理连接");
+    }
+
+    @Test
     @DisplayName("测试所有DB2特定错误码")
     void testFetalException_AllDB2ErrorCodes() {
         int[] fetalErrorCodes = {-512, -514, -516, -518, -525, -909, -918, -924};

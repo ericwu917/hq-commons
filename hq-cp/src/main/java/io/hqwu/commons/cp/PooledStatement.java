@@ -234,7 +234,7 @@ public class PooledStatement implements InvocationHandler {
             } else if (methodDoing.equals("executeQuery") && args != null) {
                 sqlDoing = (String) args[0];
                 ResultSet rs = real_statement.executeQuery((String) args[0]);
-                if (isVerbose() || isPrintSQL()) {
+                if (isVerbose() || isPrintSQL() || getMaxResultRows() > 0) {
                     LoggableResultSet lrs = LoggableResultSet.newInstance(this, rs);
                     ret = resultSet = lrs == null ? null : lrs.getResultSet();
                     printSQL(LOGGER, methodDoing, (System.nanoTime() - start), "[", (lrs == null ? "rs=null" : "rs=#" + lrs.getRsId()), "]");
@@ -296,7 +296,7 @@ public class PooledStatement implements InvocationHandler {
             if ((Boolean) ret) {
                 updateCount = -1L;
                 ResultSet rs = real_statement.getResultSet();
-                if (isVerbose() || isPrintSQL()) {
+                if (isVerbose() || isPrintSQL() || getMaxResultRows() > 0) {
                     LoggableResultSet lrs = LoggableResultSet.newInstance(this, rs);
                     resultSet = lrs == null ? null : lrs.getResultSet();
                     return lrs == null ? "rs=null" : "rs=#" + lrs.getRsId();
@@ -418,6 +418,10 @@ public class PooledStatement implements InvocationHandler {
         return pooledConnection.isPrintSQL();
     }
 
+    public int getMaxResultRows() {
+        return pooledConnection.getMaxResultRows();
+    }
+
     public long getCheckOutTime() {
         if (checkOut.get()) {
             return System.currentTimeMillis() - timeCheckOut;
@@ -479,6 +483,10 @@ public class PooledStatement implements InvocationHandler {
         private final ResultSet rsProxy;
         @Getter
         private final int rsId;
+        /**
+         * 行数上限，构造时读一次；&lt;= 0 不限
+         */
+        private final int maxRows;
 
         static {
             BLOB_TYPES.add(Types.BINARY);
@@ -495,6 +503,7 @@ public class PooledStatement implements InvocationHandler {
             this.pooledStatement = pooledStatement;
             this.resultSet = resultSet;
             this.rsId = pooledStatement.resultSetCounter++;
+            this.maxRows = pooledStatement.getMaxResultRows();
             this.rsProxy =  (ResultSet) Proxy.newProxyInstance(resultSet.getClass().getClassLoader(), new Class[]{ResultSet.class}, this);
         }
 
@@ -518,6 +527,9 @@ public class PooledStatement implements InvocationHandler {
                 if ("next".equals(methodDoing)) {
                     if ((Boolean) o) {
                         rows++;
+                        if (maxRows > 0 && rows > maxRows) {
+                            throw new ResultRowLimitExceededException(buildRowLimitMessage());
+                        }
                         if (pooledStatement.isVerbose() && LOGGER.isTraceEnabled()) {
                             ResultSetMetaData rsmd = resultSet.getMetaData();
                             final int columnCount = rsmd.getColumnCount();
@@ -535,6 +547,19 @@ public class PooledStatement implements InvocationHandler {
             } catch (Throwable t) {
                 throw ExceptionUtil.unwrapThrowable(t);
             }
+        }
+
+        /**
+         * 超限异常消息：只拼带 ? 的预编译 SQL，不带参数值；普通 Statement 的 SQL 原文带字面值，不拼
+         */
+        private String buildRowLimitMessage() {
+            String msg = "Result set row limit exceeded: more than " + maxRows + " rows returned by "
+                    + pooledStatement.getStatementName() + ".rs#" + rsId;
+            String preparedSql = pooledStatement.getPreparedSql();
+            if (preparedSql.isEmpty()) {
+                return msg;
+            }
+            return msg + ", sql: " + preparedSql;
         }
 
         private void printColumnHeaders(ResultSetMetaData rsmd, int columnCount) throws SQLException {

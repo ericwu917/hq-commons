@@ -44,6 +44,8 @@ public class HqcpDataSourceAutoConfTest {
         assertEquals(20000, dataSource.getCheckoutTimeoutMillisec());
         //      query-timeout: 100
         assertEquals(100, dataSource.getQueryTimeout());
+        //      max-result-rows: 5000
+        assertEquals(5000, dataSource.getMaxResultRows());
         //      login-timeout: 20
         assertEquals(20, dataSource.getLoginTimeout());
         //      check-statement: check it

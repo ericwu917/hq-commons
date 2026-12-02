@@ -244,4 +244,46 @@ class LoggableResultSetTest {
 
         verify(mockPooledStatement, mockRealResultSet, mockMetaData);
     }
+
+    /**
+     * 行数上限边界：恰好 L 行不抛，next() 最后返回 false
+     */
+    @Test
+    void testRowLimitExactlyLimitRowsDoesNotThrow() throws SQLException {
+        expect(mockPooledStatement.getMaxResultRows()).andReturn(3).anyTimes();
+        expect(mockPooledStatement.getStatementName()).andReturn("test-stmt").anyTimes();
+        expect(mockRealResultSet.next()).andReturn(true).times(3);
+        expect(mockRealResultSet.next()).andReturn(false);
+        replay(mockPooledStatement, mockRealResultSet, mockMetaData);
+
+        ResultSet proxy = PooledStatement.LoggableResultSet.newInstance(mockPooledStatement, mockRealResultSet).getResultSet();
+        assertTrue(proxy.next());
+        assertTrue(proxy.next());
+        assertTrue(proxy.next());
+        assertFalse(proxy.next(), "恰好上限行数时最后的 next() 应返回 false");
+
+        verify(mockRealResultSet);
+    }
+
+    /**
+     * 行数上限边界：第 L+1 次 next() 抛异常，且上限只在构造时读一次
+     */
+    @Test
+    void testRowLimitThrowsOnLimitPlusOneRow() throws SQLException {
+        expect(mockPooledStatement.getMaxResultRows()).andReturn(3).once();
+        expect(mockPooledStatement.getStatementName()).andReturn("test-stmt").anyTimes();
+        expect(mockPooledStatement.getPreparedSql()).andReturn("SELECT * FROM t WHERE id = ?").anyTimes();
+        expect(mockRealResultSet.next()).andReturn(true).times(4);
+        replay(mockPooledStatement, mockRealResultSet, mockMetaData);
+
+        ResultSet proxy = PooledStatement.LoggableResultSet.newInstance(mockPooledStatement, mockRealResultSet).getResultSet();
+        assertTrue(proxy.next());
+        assertTrue(proxy.next());
+        assertTrue(proxy.next());
+        ResultRowLimitExceededException e = assertThrows(ResultRowLimitExceededException.class, proxy::next);
+        assertEquals("Result set row limit exceeded: more than 3 rows returned by test-stmt.rs#0, sql: SELECT * FROM t WHERE id = ?",
+                e.getMessage());
+
+        verify(mockPooledStatement, mockRealResultSet);
+    }
 }

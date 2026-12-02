@@ -171,6 +171,12 @@ class MySQLPooledConnectionTest {
     }
 
     @Test
+    @DisplayName("测试结果集行数超限异常不被识别为致命异常")
+    void testFetalException_ResultRowLimitExceeded() {
+        assertFalse(connection.isFatalException(new ResultRowLimitExceededException("x")), "行数超限不应关物理连接");
+    }
+
+    @Test
     @DisplayName("测试异常类名以CommunicationsException结尾 - 使用自定义异常避开SQLRecoverableException")
     void testFetalException_CommunicationsExceptionClassName() {
         // 使用自定义异常类，不继承SQLRecoverableException，sqlState="23000"避开父类拦截

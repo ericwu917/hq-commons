@@ -131,6 +131,12 @@ class OceanBasePooledConnectionTest {
     }
 
     @Test
+    @DisplayName("测试结果集行数超限异常不被识别为致命异常")
+    void testFetalException_ResultRowLimitExceeded() {
+        assertFalse(connection.isFatalException(new ResultRowLimitExceededException("x")), "行数超限不应关物理连接");
+    }
+
+    @Test
     @DisplayName("测试普通错误码999不被识别为致命异常")
     void testFetalException_NormalErrorCode999() {
         var exception = new SQLException("Some error", "42000", 999);

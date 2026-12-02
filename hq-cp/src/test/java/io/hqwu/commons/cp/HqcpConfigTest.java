@@ -420,6 +420,27 @@ public class HqcpConfigTest {
     }
 
     @Test
+    public void testMaxResultRows() {
+        assertEquals(0, config.getMaxResultRows(), "默认 0 = 不限");
+        config.setMaxResultRows(5000);
+        assertEquals(5000, config.getMaxResultRows());
+        // setter 不校验，<= 0 原样存，语义上一律不限
+        config.setMaxResultRows(-1);
+        assertEquals(-1, config.getMaxResultRows());
+    }
+
+    @Test
+    public void testMaxResultRowsFromProperties() {
+        prop.setProperty("jdbc.max-result-rows", "1000");
+        config.setProperties(prop);
+        assertEquals(1000, config.getMaxResultRows());
+
+        // 未配置时保持原值
+        config.setProperties(new Properties());
+        assertEquals(1000, config.getMaxResultRows());
+    }
+
+    @Test
     public void testGetCheckStatement() throws Exception {
         config.setCheckStatement("test");
         assertEquals("test", config.getCheckStatement());

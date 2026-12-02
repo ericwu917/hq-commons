@@ -1,8 +1,12 @@
 package io.hqwu.commons.cp;
 
+import com.jolbox.bonecp.MockConnection;
 import com.jolbox.bonecp.MockConstant;
 import com.jolbox.bonecp.MockJDBCDriver;
+import com.jolbox.bonecp.MockPreparedStatement;
+import com.jolbox.bonecp.MockResultSet;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -12,6 +16,8 @@ import javax.sql.DataSource;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.Hashtable;
@@ -392,5 +398,71 @@ public class HqcpDataSourceTest {
 
         // Should not be wrapper for pool when pool is null
         assertFalse(ds.isWrapperFor(Hqcp.class));
+    }
+
+    @AfterEach
+    public void restoreMockDriver() throws SQLException {
+        // MockJDBCDriver 是 JVM 级单例，改过状态必须还原
+        MockJDBCDriver.getInstance().disable();
+    }
+
+    /**
+     * 真实池路径：日志全关、只设 maxResultRows，PreparedStatement.execute()+getResultSet()（MyBatis 路径）读到超限即抛
+     */
+    @Test
+    public void testMaxResultRowsOnPreparedExecuteThroughPool() throws SQLException {
+        String sql = "SELECT * FROM t WHERE id = ?";
+        String boundValue = "BOUND-VALUE-REAL-POOL";
+        MockConnection conn = new MockConnection() {
+            @Override
+            public PreparedStatement prepareStatement(String s) {
+                return new MockPreparedStatement(this) {
+                    private final ResultSet rs = new MockResultSet(this) {
+                        private int served;
+
+                        @Override
+                        public boolean next() {
+                            return served++ < 3;
+                        }
+                    };
+
+                    @Override
+                    public boolean execute() {
+                        return true;
+                    }
+
+                    @Override
+                    public ResultSet getResultSet() {
+                        return rs;
+                    }
+                };
+            }
+        };
+        conn.connect();
+        MockJDBCDriver.getInstance().setConnection(conn);
+
+        HqcpDataSource ds = new HqcpDataSource();
+        ds.setUrl(MockConstant.MOCK_URL);
+        ds.setDriverClassName(MockJDBCDriver.class.getName());
+        ds.setMinConnections(0);
+        ds.setLazyInit(true);
+        ds.setVerbose(false);
+        ds.setPrintSql(false);
+        ds.setMaxResultRows(2);
+        try (Connection c = ds.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, boundValue);
+            assertTrue(ps.execute());
+            ResultSet rs = ps.getResultSet();
+            assertTrue(rs.next());
+            assertTrue(rs.next());
+            ResultRowLimitExceededException e = assertThrows(ResultRowLimitExceededException.class, rs::next);
+            assertEquals("HY000", e.getSQLState());
+            assertTrue(e.getMessage().contains("more than 2 rows"), e.getMessage());
+            assertTrue(e.getMessage().contains(".STMT#"), e.getMessage());
+            assertTrue(e.getMessage().contains(", sql: " + sql), e.getMessage());
+            assertFalse(e.getMessage().contains(boundValue), e.getMessage());
+        } finally {
+            ds.shutdown();
+        }
     }
 }
