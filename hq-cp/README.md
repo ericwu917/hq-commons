@@ -140,6 +140,16 @@ dependencies {
 | maskPattern     | jdbc.mask-pattern       | ****  | 非空字符串        | 脱敏时使用的替换字符串，如 `****`、`####`、`????`、`*#?●○` 等。                                                                     |
 | sensitiveFields | jdbc.sensitive-fields   | 空     | 逗号分隔的字段名列表   | 需要脱敏的敏感字段名称列表，多个字段用英文逗号分隔。<br/>例如：`password,phone,idCard,bankAccount`<br/>* 仅当 `maskSql` 为 `true` 时生效                |
 
+### 3.6 结果集行数上限
+
+| 配置项           | properties文件的key     | 默认值 | 取值范围 | 说明                                                                                                                                                                  |
+|---------------|----------------------|-----|------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| maxResultRows | jdbc.max-result-rows | 0   | 整数   | 单个结果集允许返回的最大行数。<br/>- `>0` 第 `maxResultRows+1` 行到达 `next()` 即抛异常 <br/>- `≤0` 不限 <br/>* Spring Boot 配置 key：`spring.datasource.hqcp.max-result-rows` |
+
+- 语义：超限即抛 `io.hqwu.commons.cp.ResultRowLimitExceededException`（`SQLNonTransientException` 子类，SQLState `HY000`），不截断、不交出超限的那一行；hq-cp 不调 `setMaxRows`。异常消息带上限值、语句名，预编译语句另带含 `?` 的 SQL，不带参数值。
+- 本配置只在客户端计数；要限住客户端内存，需配合服务端限量（如 MySQL 连接串设 `sql_select_limit=上限+1`），否则驱动仍可能先把整个结果集读进内存。
+- 已知边界：只计 `next()`；可滚动结果集 `beforeFirst()` 等回退后重读会重复计数；`getGeneratedKeys`、`DatabaseMetaData` 返回的结果集、`CallableStatement.getObject` 取出的游标结果集、`unwrap` 拿到的驱动原生结果集不计。
+
 > 更多详细的配置参数请参考 `HqcpConfig` 类的源码文档说明。
 
 ---

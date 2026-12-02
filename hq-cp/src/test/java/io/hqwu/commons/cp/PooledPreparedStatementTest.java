@@ -833,6 +833,78 @@ class PooledPreparedStatementTest {
 
         verify(mockPooledConnection, mockRealPreparedStatement, mockResultSet);
     }
+
+    // ---------------- 结果集行数上限 ----------------
+
+    private static final String LIMIT_SQL = "SELECT * FROM users WHERE name = ?";
+    private static final String BOUND_VALUE = "BOUND-PARAM-VALUE-9527";
+
+    /**
+     * 日志全关（verbose=false、printSql=false），只设行数上限；绑定一个独特字符串参数
+     */
+    private void expectRowLimitPstmt(int maxResultRows, int trueRows) throws SQLException {
+        expect(mockPooledConnection.getConnectionName()).andReturn("conn-1").anyTimes();
+        expect(mockPooledConnection.isVerbose()).andReturn(false).anyTimes();
+        expect(mockPooledConnection.isPrintSQL()).andReturn(false).anyTimes();
+        expect(mockPooledConnection.getMaxResultRows()).andReturn(maxResultRows).anyTimes();
+        expect(mockRealPreparedStatement.getResultSetType()).andReturn(ResultSet.TYPE_FORWARD_ONLY).anyTimes();
+        expect(mockRealPreparedStatement.getResultSetConcurrency()).andReturn(ResultSet.CONCUR_READ_ONLY).anyTimes();
+        mockRealPreparedStatement.setString(1, BOUND_VALUE);
+        expectLastCall().once();
+        expect(mockResultSet.next()).andReturn(true).times(trueRows);
+        expect(mockResultSet.next()).andReturn(false).anyTimes();
+    }
+
+    private static void assertRowLimitException(ResultRowLimitExceededException e) {
+        assertInstanceOf(java.sql.SQLNonTransientException.class, e);
+        assertEquals("HY000", e.getSQLState());
+        // getPreparedSql() 经 removeBreakingWhitespace 规整，末尾带一个空格
+        assertEquals("Result set row limit exceeded: more than 2 rows returned by conn-1.STMT#101.rs#0, sql: " + LIMIT_SQL + " ",
+                e.getMessage());
+        assertFalse(e.getMessage().contains(BOUND_VALUE), "消息不得带已绑定的参数值：" + e.getMessage());
+    }
+
+    /**
+     * MyBatis 路径：PreparedStatement.execute() + getResultSet()
+     */
+    @Test
+    void testRowLimitWrapsExecuteThenGetResultSet() throws SQLException {
+        expectRowLimitPstmt(2, 3);
+        expect(mockRealPreparedStatement.execute()).andReturn(true);
+        expect(mockRealPreparedStatement.getResultSet()).andReturn(mockResultSet);
+        replay(mockPooledConnection, mockRealPreparedStatement, mockResultSet);
+
+        PooledPreparedStatement pooledPstmt = new PooledPreparedStatement(
+                mockPooledConnection, mockRealPreparedStatement, 101, new Object[]{LIMIT_SQL});
+        PreparedStatement proxy = (PreparedStatement) pooledPstmt.checkOut();
+        proxy.setString(1, BOUND_VALUE);
+        assertTrue(proxy.execute());
+        ResultSet rs = proxy.getResultSet();
+        assertNotSame(mockResultSet, rs, "上限开启时 execute()+getResultSet() 应返回包装后的结果集");
+
+        assertTrue(rs.next());
+        assertTrue(rs.next());
+        assertRowLimitException(assertThrows(ResultRowLimitExceededException.class, rs::next));
+        assertFalse(pooledPstmt.isClosed());
+        verify(mockRealPreparedStatement, mockResultSet);
+    }
+
+    @Test
+    void testRowLimitOnExecuteQuery() throws SQLException {
+        expectRowLimitPstmt(2, 3);
+        expect(mockRealPreparedStatement.executeQuery()).andReturn(mockResultSet);
+        replay(mockPooledConnection, mockRealPreparedStatement, mockResultSet);
+
+        PreparedStatement proxy = (PreparedStatement) new PooledPreparedStatement(
+                mockPooledConnection, mockRealPreparedStatement, 101, new Object[]{LIMIT_SQL}).checkOut();
+        proxy.setString(1, BOUND_VALUE);
+        ResultSet rs = proxy.executeQuery();
+        assertNotSame(mockResultSet, rs);
+
+        assertTrue(rs.next());
+        assertTrue(rs.next());
+        assertRowLimitException(assertThrows(ResultRowLimitExceededException.class, rs::next));
+    }
 }
 
 

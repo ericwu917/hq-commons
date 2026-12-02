@@ -289,6 +289,15 @@ public class HqcpConfig implements HqcpConfigMBean {
     private int queryTimeout = 60;
 
     /**
+     * 单个结果集的行数上限 <br/>
+     * &gt; 0 时，单个结果集第 maxResultRows+1 行到达 {@code next()} 即抛 {@link ResultRowLimitExceededException}，不截断 <br/>
+     * &lt;= 0 - 不限（默认 0）
+     */
+    @Getter
+    @Setter
+    private int maxResultRows = 0;
+
+    /**
      *  config是从properties文件读入的文件名
      */
     private String properties = null;
@@ -774,6 +783,7 @@ public class HqcpConfig implements HqcpConfigMBean {
         setWarnSqlThreshold(getLong(prop, "jdbc.warn-sql-threshold", warnSqlThreshold));
         // useOracleImplicitCache = getBoolean(prop, "jdbc.use-oracle-implicit-cache", useOracleImplicitCache);
         setQueryTimeout(getInt(prop, "jdbc.query-timeout", queryTimeout));
+        maxResultRows = getInt(prop, "jdbc.max-result-rows", maxResultRows);
         setConnectionInfo(prop.getProperty("jdbc.connection-info"));
         setPasswordKey(prop.getProperty("jdbc.password-key"));
     }
@@ -785,7 +795,7 @@ public class HqcpConfig implements HqcpConfigMBean {
             "jdbc.idle-timeout-sec", "jdbc.checkout-timeout-millisec", "jdbc.lifetime-sec",
             "jdbc.check-statement", "jdbc.max-statements", "jdbc.max-pre-statements", "jdbc.jmx-level", "jdbc.transaction-mode", "jdbc.lazy-init",
             "jdbc.info-sql-threshold", "jdbc.warn-sql-threshold", /* "jdbc.use-oracle-implicit-cache", */
-            "jdbc.query-timeout","jdbc.connection-info", "jdbc.password-key",
+            "jdbc.query-timeout", "jdbc.max-result-rows", "jdbc.connection-info", "jdbc.password-key",
     };
 
     void printConfig(Logger logger) {
@@ -821,6 +831,7 @@ public class HqcpConfig implements HqcpConfigMBean {
         logger.info("infoSqlThreshold        = " + infoSqlThreshold);
         logger.info("warnSqlThreshold        = " + getWarnSqlThreshold());
         logger.info("queryTimeout            = " + queryTimeout);
+        logger.info("maxResultRows           = " + maxResultRows);
         logger.info("jmxLevel                = " + jmxLevel);
         logger.info("transactionMode         = " + transactionMode);
     }

@@ -1985,6 +1985,22 @@ public class PooledConnectionTest {
     }
 
     /**
+     * Test: 结果集行数超限异常（SQLState HY000）不被识别为致命异常
+     */
+    @Test
+    public void testResultRowLimitExceededIsNotFatal() throws SQLException {
+        expect(mockRealConnection.getAutoCommit()).andReturn(true).anyTimes();
+
+        control.replay();
+
+        PooledConnection pooledConnection = new PooledConnection(mockPool, 1);
+
+        assertFalse(pooledConnection.isFatalException(new ResultRowLimitExceededException("x")));
+
+        control.verify();
+    }
+
+    /**
      * Test: close already closed connection
      */
     @Test

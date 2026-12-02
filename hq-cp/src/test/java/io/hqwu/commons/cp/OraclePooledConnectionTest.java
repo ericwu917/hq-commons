@@ -148,6 +148,12 @@ class OraclePooledConnectionTest {
     }
 
     @Test
+    @DisplayName("测试结果集行数超限异常不被识别为致命异常")
+    void testFetalException_ResultRowLimitExceeded() {
+        assertFalse(connection.isFatalException(new ResultRowLimitExceededException("x")), "行数超限不应关物理连接");
+    }
+
+    @Test
     @DisplayName("测试所有Oracle特定错误码")
     void testFetalException_AllOracleErrorCodes() {
         int[] fetalErrorCodes = {17002, 17008, 17410, 1089, 1090, 17401, 17442, 25408};
